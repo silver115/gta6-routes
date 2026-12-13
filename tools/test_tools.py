@@ -1,9 +1,11 @@
 import json
+import math
 import unittest
 from pathlib import Path
 
 from tools.catalog import build_catalog
 from tools.roads import Roads
+from tools.routes import length, solve, trim
 
 ROOT = Path(__file__).resolve().parent.parent
 LOC = json.loads((ROOT / "data/src/locations.json").read_text(encoding="utf-8"))
@@ -106,6 +108,83 @@ class RoadNetwork(unittest.TestCase):
             for j, b in enumerate(points):
                 self.assertAlmostEqual(m[i][j], self.R.leg(a, b, "road")["min"], places=3)
                 self.assertAlmostEqual(m[i][j], m[j][i], places=6)
+
+
+def dist(points):
+    return [[math.dist(a, b) for b in points] for a in points]
+
+
+class Solver(unittest.TestCase):
+    def test_square_is_optimal(self):
+        m = dist([(0, 0), (1, 1), (1, 0), (0, 1)])
+        self.assertAlmostEqual(length(solve(m, [[0], [1], [2], [3]]), m), 4.0)
+
+    def test_circle_is_optimal(self):
+        points = [(math.cos(k * 2.4), math.sin(k * 2.4)) for k in range(40)]
+        m = dist(points)
+        ring = sorted(range(40), key=lambda k: math.atan2(points[k][1], points[k][0]))
+        self.assertAlmostEqual(length(solve(m, [[k] for k in range(40)]), m), length(ring, m))
+
+    def test_picks_nearer_alternative(self):
+        self.assertEqual(sorted(solve(dist([(0, 0), (1, 0), (0, 1), (50, 50)]), [[0], [1], [2, 3]])), [0, 1, 2])
+
+    def test_trim_drops_the_expensive_stop(self):
+        m = dist([(0, 0), (1, 0), (0, 1), (50, 50)])
+        self.assertEqual(sorted(trim([[0, 1, 2, 3]], [m], lambda r, i: i, lambda r, i: 1, 3)[0]), [0, 1, 2])
+
+    def test_trim_drops_whole_sets(self):
+        m = dist([(0, 0), (1, 0), (50, 50), (0, 1), (60, 60), (1, 1)])
+        sets = [0, 0, 1, 2, 1, 2]
+        self.assertEqual(sorted(trim([list(range(6))], [m], lambda r, i: sets[i], lambda r, i: 1, 2, by_set=True)[0]),
+                         [0, 1, 3, 5])
+
+    def test_trim_works_across_routes(self):
+        near, far = dist([(0, 0), (1, 0), (0, 1)]), dist([(0, 0), (90, 0), (0, 90)])
+        kept = trim([[0, 1, 2], [0, 1, 2]], [near, far], lambda r, i: (r, i), lambda r, i: 1, 4)
+        self.assertEqual([len(k) for k in kept], [3, 1])
+
+    def test_trim_never_goes_below_target(self):  # two ticks per stop, odd target
+        m = dist([(0, 0), (1, 0), (0, 1)])
+        self.assertEqual(len(trim([[0, 1, 2]], [m], lambda r, i: i, lambda r, i: 2, 3)[0]), 2)
+
+    def test_one_and_two_stops(self):
+        self.assertEqual(solve([[0]], [[0]]), [0])
+        self.assertEqual(sorted(solve([[0, 1], [1, 0]], [[0], [1]])), [0, 1])
+
+
+class BuiltRoutes(unittest.TestCase):
+    def test_built_routes(self):
+        by_id = {i["id"]: i for i in CAT["items"]}
+        stunts = 0
+        for c in CAT["categories"]:
+            routes = json.loads((ROOT / f"site/data/routes/{c['id']}.json").read_text(encoding="utf-8"))
+            for which, route in routes.items():
+                if route is None:
+                    self.assertEqual(c["group"], "extra")
+                    continue
+                with self.subTest(c["id"], route=which):
+                    ids = [s["item"] for s in route["stops"]]
+                    self.assertEqual(len(ids), len(set(ids)))
+                    self.assertEqual(len(route["legs"]), len(ids))
+                    self.assertLessEqual(route["minutes"], route["baseline"] + 0.1)
+                    for s in route["stops"]:
+                        alts = by_id[s["item"]]["alts"]
+                        self.assertTrue(not alts[s["alt"]]["early"] or all(a["early"] for a in alts))
+                    for here, there, leg in zip(route["stops"], route["stops"][1:] + route["stops"][:1], route["legs"]):
+                        for stop, point in ((here, leg["segs"][0]["p"][0]), (there, leg["segs"][-1]["p"][-1])):
+                            alt = by_id[stop["item"]]["alts"][stop["alt"]]
+                            self.assertLess(math.dist((alt["x"], alt["y"]), point), 0.02)
+                    if which == "full":
+                        self.assertEqual(set(ids), {i["id"] for i in items(c["id"])})
+                    elif c["pool"] == "stunts":
+                        stunts += len(ids)
+                    elif c["unit"] == "set":
+                        got = {by_id[i]["set"] for i in ids}
+                        self.assertEqual(len(got), min(c["target"], c["known"]))
+                        self.assertEqual(set(ids), {i["id"] for i in items(c["id"]) if i["set"] in got})
+                    else:
+                        self.assertGreaterEqual(sum(len(by_id[i]["ticks"]) for i in ids), min(c["target"], c["known"]))
+        self.assertEqual(stunts, 300)
 
 
 if __name__ == "__main__":
