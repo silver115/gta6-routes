@@ -70,7 +70,7 @@ Targets and totals come from the games.gg checklist. "Pins" is the count in the 
 | Shooting range medals | 42 | 42 | 15 ranges | several medals per range |
 | Mini golf | 2 | 3 | 3 | |
 | Pool opponents | 5 | 7 | 7 | other tables have no opponent |
-| Video games | 4 | 4 | 3 titles | the fourth is not in the source |
+| Video games | 4 | 4 | 2 titles | the other two are not in the source |
 | Gang operations | 39 | 39 | 41 | |
 | Bank jobs | 22 | 22 | 22 | |
 | Payday loan jobs | 7 | 7 | 7 | |
