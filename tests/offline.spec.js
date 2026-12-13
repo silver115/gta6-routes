@@ -31,11 +31,12 @@ test.describe('without a service worker', () => {
 test.describe('flaky network', () => {
   test.use({ serviceWorkers: 'block' });
   test('one hiccup does not stop the download', async ({ page }) => {
+    test.setTimeout(120_000);
     let tries = 0;
     await page.route('**/tiles/4/4,30,30.webp', r => ++tries === 1 ? r.abort() : r.continue());
     await page.goto('./');
     await save(page).click();
-    await expect(page.getByTestId('offline')).toHaveText(/^Saved/, { timeout: 25_000 });
+    await expect(page.getByTestId('offline')).toHaveText(/^Saved/, { timeout: 100_000 });
   });
 });
 

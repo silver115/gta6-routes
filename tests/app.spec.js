@@ -178,6 +178,7 @@ test('changes from another tab leave the screen where it is', async ({ page, con
   await page.evaluate(() => window.scrollTo(0, 2000));
   await open(other, /Bank jobs/);
   await other.goto('./#/list/hoop');
+  await expect(other.getByRole('listitem')).toHaveCount(100);
   await other.getByRole('checkbox').first().check();
   await expect(page.getByRole('checkbox').first()).toBeChecked();
   expect(await page.evaluate(() => scrollY)).toBe(2000);
