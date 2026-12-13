@@ -1,6 +1,8 @@
 import { count, decodeBackup, encodeBackup, hasTick, isFound, nextStop } from './core.js';
+import { SUPABASE_KEY, SUPABASE_URL } from './config.js';
 import { saveAll } from './offline.js';
 import { createStore } from './store.js';
+import { SESSION_KEY, createSync } from './sync.js';
 
 const PHOTOS = 'https://fbritoferreira.github.io/gta6/';
 const app = document.getElementById('app');
@@ -118,6 +120,51 @@ function home() {
         h('a', { href: 'https://creativecommons.org/licenses/by/4.0/' }, 'Licence')),
       h('p', {}, 'Unofficial fan project. Grand Theft Auto belongs to Rockstar Games and Take-Two Interactive.')));
   document.dispatchEvent(new Event('home'));
+}
+
+/* ---------- Account ---------- */
+
+let sync = null, status = 'signed-out';
+const STATUS = {
+  'signed-out': '', syncing: 'Saving to your account…', synced: 'Logged in. Progress is up to date.',
+  waiting: 'Logged in. Your account can’t be reached, so progress is saved on this device and uploads later.',
+  'login-needed': 'Your login has expired. Progress is still saved on this device. Log in again to sync it.',
+  'login-failed': 'Login did not finish. Your progress is unchanged.',
+};
+
+function accountPanel() {
+  const box = document.getElementById('account');
+  if (!box || !sync) return;
+  const inside = ['syncing', 'synced', 'waiting'].includes(status);
+  const login = h('button', { className: 'main', onclick: () => sync.signIn() }, 'Log in with Discord');
+  const remove = h('button', {
+    onclick: async () => {
+      if (!confirm('Delete your account and the progress saved online? Progress on this device stays.')) return;
+      try { await sync.deleteAccount(); } catch { problem('Your account could not be deleted. Check your connection and try again.'); }
+    },
+  }, 'Delete my account');
+  box.className = 'panel';
+  box.replaceChildren(h('h2', {}, 'Sync across devices'),
+    h('p', { 'data-testid': 'account', 'aria-live': 'polite' }, STATUS[status]),
+    ...(inside ? [h('div', { className: 'row' }, h('button', { onclick: () => sync.signOut() }, 'Log out'), remove)]
+      : [login, h('p', { className: 'dim' }, 'Login is optional. It stores your progress, Discord ID, name, avatar link and email with Supabase so you can load your progress on other devices.'),
+        status === 'login-needed' && h('button', { onclick: () => sync.signOut() }, 'Log out on this device')].filter(Boolean)));
+}
+
+function setUpSync() {
+  if (!SUPABASE_URL) return;
+  document.addEventListener('home', accountPanel);
+  const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY,
+    { auth: { flowType: 'pkce', detectSessionInUrl: true, storageKey: SESSION_KEY } });
+  sync = createSync({
+    client, store, storage: localStorage,
+    page: { href: () => location.href, replace: url => history.replaceState(null, '', url) },
+    onStatus: s => { status = s; accountPanel(); },
+  });
+  window.addEventListener('online', sync.push);
+  document.addEventListener('visibilitychange', sync.push);
+  accountPanel();
+  sync.start().catch(e => { console.warn(e); status = 'waiting'; accountPanel(); });
 }
 
 /* ---------- Offline ---------- */
@@ -398,9 +445,13 @@ async function start() {
   window.addEventListener('storage', e => { if (e.key?.startsWith('gta6r:progress:')) store.reload(); });
   document.addEventListener('visibilitychange', keepAwake);
   // Ticks redraw the screen they were made on; other changes redraw whatever is open
-  store.onChange(why => { if (why !== 'tick') show(); });
+  store.onChange(why => {
+    if (why === 'use') sessions.clear(); // another player's place and undo steps
+    if (why !== 'tick') show();
+  });
   document.addEventListener('home', offlinePanel);
   await show();
+  try { setUpSync(); } catch (e) { console.warn(e); } // the map must work even if login can't
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
   const copy = saved('gta6r:offline', null);
   if (copy && copy !== catalog.version && navigator.onLine) saveOffline();

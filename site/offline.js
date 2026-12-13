@@ -1,7 +1,7 @@
 // Downloads everything the app needs to work without a signal. sw.js serves the saved copies.
 export const FILES = [
-  './', 'app.css', 'app.js', 'core.js', 'store.js', 'offline.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
-  'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'data/catalog.json', 'tiles.json',
+  './', 'app.css', 'app.js', 'core.js', 'store.js', 'sync.js', 'config.js', 'offline.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/supabase.js', 'data/catalog.json', 'tiles.json',
 ];
 
 export async function saveAll(catalog, onProgress) {

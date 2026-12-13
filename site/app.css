@@ -49,6 +49,7 @@ input[type=checkbox] { width: 26px; height: 26px; accent-color: var(--pink); fle
 .panel h2 { margin: 14px 0 6px; }
 .panel label { display: block; }
 textarea { display: block; width: 100%; margin-top: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: .8rem monospace; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
 footer { margin-top: 28px; color: var(--dim); font-size: .85rem; }
 footer p + p { margin-top: 8px; }
 
