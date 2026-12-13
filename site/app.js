@@ -1,0 +1,367 @@
+import { count, decodeBackup, encodeBackup, hasTick, isFound, nextStop } from './core.js';
+import { createStore } from './store.js';
+
+const PHOTOS = 'https://fbritoferreira.github.io/gta6/';
+const app = document.getElementById('app');
+const routeCache = new Map();
+const sessions = new Map(); // place in each route: { at, from, skipped, undo }
+let catalog, items, map, layer, wakeLock;
+
+// Text always goes in as text, never as HTML
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== 'list') el[k] = v;
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter(c => c != null && c !== false));
+  return el;
+}
+
+function problem(text) {
+  const box = document.getElementById('alerts');
+  if ([...box.children].some(c => c.firstChild.textContent === text)) return;
+  const el = h('div', { role: 'alert', className: 'alert' }, h('span', {}, text),
+    h('button', { onclick: () => el.remove(), 'aria-label': 'Dismiss' }, '×'));
+  box.append(el);
+}
+
+const saved = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+};
+const remember = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* the store already reports this */ }
+};
+
+export const store = createStore(
+  { getItem: k => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v), removeItem: k => localStorage.removeItem(k) },
+  problem);
+
+const category = id => catalog.categories.find(c => c.id === id);
+const goalOf = (c, which) => which === 'quick' ? c.target : c.pool === c.id ? c.known
+  : catalog.categories.filter(x => x.pool === c.pool).reduce((n, x) => n + x.known, 0);
+const go = hash => { location.hash = hash; };
+
+async function routesOf(id) {
+  if (!routeCache.has(id)) {
+    const res = await fetch(`data/routes/${id}.json`);
+    if (!res.ok) throw new Error(`Route ${id}: ${res.status}`);
+    routeCache.set(id, await res.json());
+  }
+  return routeCache.get(id);
+}
+
+/* ---------- Categories ---------- */
+
+function bar(have, goal) {
+  return h('div', { className: 'bar' }, h('i', { style: `width:${Math.min(100, 100 * have / goal)}%` }));
+}
+
+function categoryRow(c) {
+  const which = c.target ? 'quick' : 'full', goal = goalOf(c, which), have = count(store.get(), c, catalog);
+  return h('a', { className: `card${have >= goal ? ' complete' : ''}`, href: `#/route/${c.id}` },
+    h('b', {}, c.name),
+    h('span', { className: 'num' }, `${have} / ${goal}${c.unit === 'set' ? ' sets' : ''}`),
+    c.pool !== c.id && h('small', {}, 'All four stunt types count together'),
+    bar(have, goal));
+}
+
+function backupPanel() {
+  const code = h('textarea', { readOnly: true, rows: 3, value: encodeBackup(store.get()), onfocus: e => e.target.select() });
+  const paste = h('textarea', { rows: 3 });
+  return h('details', { className: 'panel' }, h('summary', {}, 'Backup'),
+    h('p', {}, 'Clearing your browser data erases your progress. Keep this code somewhere safe.'),
+    h('label', {}, 'Your backup code', code),
+    h('button', {
+      onclick: async e => {
+        try { await navigator.clipboard.writeText(code.value); e.target.textContent = 'Copied'; } catch { code.select(); }
+      },
+    }, 'Copy code'),
+    h('label', {}, 'Paste a backup code', paste),
+    h('button', {
+      onclick: () => {
+        try { store.absorb(decodeBackup(paste.value)); home(); } catch (e) { problem(e.message); }
+      },
+    }, 'Restore'),
+    h('small', {}, 'Restoring adds to your progress and never removes newer changes.'));
+}
+
+function home() {
+  const main = catalog.categories.filter(c => c.target);
+  const extra = catalog.categories.filter(c => !c.target);
+  const goals = [...new Map(main.map(c => [c.pool, c])).values()];
+  const done = goals.filter(c => count(store.get(), c, catalog) >= c.target).length
+    + catalog.checklist.filter(c => hasTick(store.get(), `check-${c.id}`, 0)).length;
+  const total = goals.length + catalog.checklist.length;
+  app.className = 'home';
+  app.replaceChildren(
+    h('header', {}, h('h1', {}, 'GTA 6 Routes'),
+      h('p', {}, `${done} of ${total} requirements done`), bar(done, total)),
+    h('div', { id: 'account' }),
+    h('h2', {}, 'Needed for 100%'), h('nav', { className: 'grid', 'aria-label': 'Needed for 100%' }, main.map(categoryRow)),
+    h('h2', {}, 'Checklist'),
+    h('p', { className: 'dim' }, 'These have no fixed route. Tick them when the game shows them as done.'),
+    h('ul', { className: 'checks' }, catalog.checklist.map(c => h('li', {}, h('label', {},
+      h('input', {
+        type: 'checkbox', checked: hasTick(store.get(), `check-${c.id}`, 0),
+        onchange: e => store.tick(`check-${c.id}`, 0, e.target.checked),
+      }), c.name)))),
+    h('h2', {}, 'Extras'), h('p', { className: 'dim' }, 'Not needed for 100%.'),
+    h('nav', { className: 'grid', 'aria-label': 'Extras' }, extra.map(categoryRow)),
+    h('div', { id: 'offline' }),
+    backupPanel(),
+    h('footer', {},
+      h('p', {}, 'Map data from Open GTA 6 Map (fbritoferreira), CC BY 4.0, changed. ',
+        h('a', { href: 'https://github.com/fbritoferreira/gta6' }, 'Source'), ' · ',
+        h('a', { href: 'https://creativecommons.org/licenses/by/4.0/' }, 'Licence')),
+      h('p', {}, 'Unofficial fan project. Grand Theft Auto belongs to Rockstar Games and Take-Two Interactive.')));
+  document.dispatchEvent(new Event('home'));
+}
+
+/* ---------- Route ---------- */
+
+const latLng = ([x, y]) => [-y, x];
+
+function setUpMap() {
+  const box = h('div', { id: 'map' });
+  map = L.map(box, { crs: L.CRS.Simple, preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 0, maxZoom: 7 });
+  L.tileLayer('tiles/{z}/{z},{y},{x}.webp', { tileSize: 256, minNativeZoom: 0, maxNativeZoom: 4, maxZoom: 7, noWrap: true }).addTo(map);
+  map.setView([-512, 512], 1);
+  layer = L.layerGroup().addTo(map);
+}
+
+function session(c, which, route) {
+  const key = `${c.id}/${which}`;
+  if (!sessions.has(key)) {
+    const at = route.stops.findIndex(s => s.item === saved('gta6r:at', {})[key]);
+    sessions.set(key, { key, at: Math.max(at, 0), from: null, skipped: new Set(), undo: [] });
+  }
+  return sessions.get(key);
+}
+
+function drawRoute(route, s, finished) {
+  layer.clearLayers();
+  const draw = (segs, style) => segs.forEach(g =>
+    L.polyline(g.p.map(latLng), { ...style, dashArray: g.d ? '6 8' : null, interactive: false }).addTo(layer));
+  route.legs.slice(0, -1).forEach(leg => draw(leg.segs, { color: '#8d7bd6', weight: 3, opacity: 0.55 }));
+
+  const bounds = [];
+  if (!finished && s.from !== null) {
+    // Passed-over stops: follow the planned road through them
+    for (let i = s.from; i !== s.at; i = (i + 1) % route.stops.length) {
+      draw(route.legs[i].segs, { color: '#2fe0d0', weight: 6, opacity: 1 });
+      bounds.push(...route.legs[i].segs.flatMap(g => g.p.map(latLng)));
+    }
+  }
+  route.stops.forEach((stop, i) => {
+    const item = items.get(stop.item), alt = item.alts[stop.alt], here = !finished && i === s.at;
+    const done = isFound(store.get(), item);
+    const dot = L.circleMarker(latLng([alt.x, alt.y]), {
+      radius: here ? 12 : 7, weight: here ? 4 : 2, color: here ? '#fff' : '#14101f',
+      fillColor: here ? '#ff4f9a' : done ? '#5d5675' : '#ffc857', fillOpacity: 1,
+    }).addTo(layer);
+    dot.on('click', () => startAt(route, s, i));
+    if (here) { dot.bringToFront(); bounds.push(latLng([alt.x, alt.y])); }
+  });
+  map.invalidateSize({ animate: false });
+  if (bounds.length) map.fitBounds(bounds, { padding: [45, 45], maxZoom: 5, animate: false });
+  else map.fitBounds(route.stops.map(x => items.get(x.item).alts[x.alt]).map(a => latLng([a.x, a.y])), { padding: [25, 25], animate: false });
+}
+
+let redraw = () => {};
+
+function startAt(route, s, i) {
+  Object.assign(s, { at: i, from: null });
+  s.skipped.delete(route.stops[i].item);
+  remember('gta6r:at', { ...saved('gta6r:at', {}), [s.key]: route.stops[i].item });
+  redraw();
+}
+
+function advance(route, s) {
+  const next = nextStop(route.stops, (s.at + 1) % route.stops.length, store.get(), s.skipped, items);
+  if (next !== null) {
+    Object.assign(s, { from: s.at, at: next });
+    remember('gta6r:at', { ...saved('gta6r:at', {}), [s.key]: route.stops[next].item });
+  }
+  redraw();
+}
+
+function topBar(c, which, goal, other) {
+  return h('header', {},
+    h('a', { href: '#/', className: 'back', 'aria-label': 'All categories' }, '‹'),
+    h('h1', {}, c.name),
+    h('span', { className: 'num', 'data-testid': 'counter' }, `${count(store.get(), c, catalog)} / ${goal}`),
+    other);
+}
+
+async function routeScreen(id, asked) {
+  const c = category(id), routes = await routesOf(id);
+  const which = routes[asked] ? asked : routes.quick ? 'quick' : 'full';
+  const route = routes[which], s = session(c, which, route), goal = goalOf(c, which);
+  // Progress may have changed elsewhere, so never sit on a found stop
+  const first = nextStop(route.stops, s.at, store.get(), s.skipped, items);
+  if (first !== null && first !== s.at) Object.assign(s, { at: first, from: null });
+
+  if (!map) setUpMap();
+  const panel = h('section', { className: 'next' });
+  const top = h('div', { className: 'top' });
+  app.className = 'route';
+  app.replaceChildren(top, map.getContainer(), panel);
+
+  redraw = () => {
+    const have = count(store.get(), c, catalog);
+    const left = nextStop(route.stops, s.at, store.get(), s.skipped, items);
+    const reached = which === 'quick' && have >= goal, finished = reached || left === null;
+    top.replaceChildren(topBar(c, which, goal, h('a', { href: `#/list/${id}/${which}`, className: 'chip' }, 'List')));
+    if (routes.quick) {
+      top.append(h('div', { className: 'switch', role: 'group', 'aria-label': 'Route' },
+        ['quick', 'full'].map(w => h('a', { href: `#/route/${id}/${w}`, 'aria-current': w === which ? 'true' : null },
+          w === 'quick' ? `Quick · ${goalOf(c, 'quick')}${c.unit === 'set' ? ' sets' : ''}` : 'Full'))));
+    }
+    top.append(h('p', { className: 'dim' },
+      `Estimated fastest: about ${Math.round(route.minutes)} min of travel only.`,
+      c.note && h('details', {}, h('summary', {}, 'About this route'), c.note)));
+    panel.replaceChildren(...(finished ? doneView() : stopView()));
+    drawRoute(route, s, finished); // after the panel, which changes the map's height
+  };
+
+  const undoButton = () => h('button', {
+    disabled: !s.undo.length,
+    onclick: () => {
+      const last = s.undo.pop();
+      Object.assign(s, { at: last.at, from: last.from });
+      if (last.skip) s.skipped.delete(last.skip);
+      last.ticks.forEach(n => store.tick(last.item, n, false));
+      redraw();
+    },
+  }, 'Undo');
+
+  function doneView() {
+    const all = nextStop(route.stops, 0, store.get(), new Set(), items) === null;
+    return [
+      h('div', { 'data-testid': 'stop', 'aria-live': 'polite' },
+        h('h2', {}, which === 'quick' && count(store.get(), c, catalog) >= goal ? 'Target reached' : 'Done'),
+        h('p', {}, all ? 'You have found every stop on this route.' : 'You have enough for 100%.')),
+      h('div', { className: 'buttons' }, undoButton(),
+        which === 'quick' ? h('button', { className: 'main', onclick: () => go(`#/route/${id}/full`) }, 'Show the full route')
+          : h('button', { className: 'main', onclick: () => go('#/') }, 'All categories')),
+    ];
+  }
+
+  function stopView() {
+    const stop = route.stops[s.at], item = items.get(stop.item), alt = item.alts[stop.alt];
+    const mark = ticks => {
+      s.undo.push({ item: item.id, ticks, at: s.at, from: s.from });
+      ticks.forEach(n => store.tick(item.id, n, true));
+      if (isFound(store.get(), item)) advance(route, s); else redraw();
+    };
+    const open = item.ticks.map((_, n) => n).filter(n => !hasTick(store.get(), item.id, n));
+    const photo = alt.photo.startsWith('screenshots/') && h('img', {
+      src: PHOTOS + alt.photo, alt: 'Where to find it', loading: 'lazy', onerror: e => e.target.remove(),
+      onclick: e => e.target.classList.toggle('big'),
+    });
+    return [
+      h('div', { className: 'info' },
+        h('div', { 'data-testid': 'stop', 'aria-live': 'polite' },
+          h('small', {}, `Stop ${s.at + 1} of ${route.stops.length}${item.set ? ` · ${item.set}` : ''}`),
+          h('h2', {}, item.name), h('p', { className: 'dim' }, alt.area)),
+        photo),
+      alt.early && h('p', { className: 'warn' }, 'Only available in Chapter 1.'),
+      item.name === 'First meditation with Lucia' && h('p', { className: 'warn' },
+        'Only available in Chapter 1 at Jason’s house. If you missed it, this spot replaces it from Chapter 2.'),
+      alt.hint && h('p', { className: 'hint' }, alt.hint),
+      h('div', { className: 'buttons' }, undoButton(),
+        h('button', {
+          onclick: () => {
+            s.undo.push({ item: item.id, ticks: [], skip: item.id, at: s.at, from: s.from });
+            s.skipped.add(item.id);
+            advance(route, s);
+          },
+        }, 'Skip'),
+        item.ticks.length === 1
+          ? h('button', { className: 'main', onclick: () => mark(open) }, 'Got it')
+          : item.ticks.map((name, n) => h('button', { className: 'main', disabled: !open.includes(n), onclick: () => mark([n]) }, name))),
+    ].filter(Boolean);
+  }
+  redraw();
+  keepAwake();
+}
+
+/* ---------- Item list ---------- */
+
+async function listScreen(id, asked) {
+  const c = category(id), routes = await routesOf(id), which = routes[asked] ? asked : routes.quick ? 'quick' : 'full';
+  const full = routes.full, goal = goalOf(c, which), onQuick = new Set(routes.quick?.stops.map(x => x.item));
+  const top = h('div', { className: 'top' });
+  const drawTop = () => top.replaceChildren(
+    topBar(c, which, goal, h('a', { href: `#/route/${id}/${which}`, className: 'chip' }, 'Map')));
+  const start = item => {
+    const w = which === 'quick' && onQuick.has(item) ? 'quick' : 'full', route = routes[w];
+    startAt(route, session(c, w, route), route.stops.findIndex(x => x.item === item));
+    go(`#/route/${id}/${w}`);
+  };
+  redraw = () => {};
+  app.className = 'list';
+  // Same order as the route being followed, then anything it leaves out
+  const order = [...routes[which].stops, ...full.stops.filter(x => which === 'quick' && !onQuick.has(x.item))];
+  drawTop();
+  app.replaceChildren(top, h('ol', {}, order.map(({ item: itemId, alt }) => {
+    const item = items.get(itemId);
+    return h('li', { oncontextmenu: e => { e.preventDefault(); start(itemId); } },
+      h('div', { className: 'ticks' }, item.ticks.map((name, n) => h('label', {},
+        h('input', {
+          type: 'checkbox', checked: hasTick(store.get(), itemId, n), 'aria-label': `${item.name}: ${name}`,
+          onchange: e => { store.tick(itemId, n, e.target.checked); drawTop(); },
+        }), item.ticks.length > 1 ? name : ''))),
+      h('div', { className: 'what' }, h('b', {}, item.name), h('small', {}, [item.set, item.alts[alt].area].filter(Boolean).join(' · '))),
+      h('button', { onclick: () => start(itemId), 'aria-label': `Start here: ${item.name}` }, 'Start here'));
+  })));
+}
+
+/* ---------- Start ---------- */
+
+async function keepAwake() {
+  if (!location.hash.startsWith('#/route/') || document.visibilityState !== 'visible' || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch { /* unsupported, or the battery is low */ }
+}
+
+let turn = 0;
+export async function show() {
+  const mine = ++turn, [, screen, id, which] = location.hash.split('/');
+  if (screen !== 'route') wakeLock?.release();
+  try {
+    if (!category(id)) { redraw = () => {}; home(); window.scrollTo(0, 0); return; }
+    await routesOf(id);
+    if (mine !== turn) return; // the player already moved on
+    await (screen === 'list' ? listScreen : routeScreen)(id, which);
+    window.scrollTo(0, 0);
+  } catch (e) {
+    console.error(e);
+    problem('This route could not be loaded. Check your connection and try again.');
+  }
+}
+
+async function start() {
+  try {
+    const res = await fetch('data/catalog.json');
+    if (!res.ok) throw new Error(res.status);
+    catalog = await res.json();
+  } catch {
+    app.replaceChildren(h('p', {}, 'The map data could not be loaded. Check your connection, then reload the page.'));
+    return;
+  }
+  items = new Map(catalog.items.map(i => [i.id, i]));
+  store.use('guest');
+  window.addEventListener('hashchange', show);
+  window.addEventListener('storage', e => { if (e.key?.startsWith('gta6r:progress:')) store.reload(); });
+  document.addEventListener('visibilitychange', keepAwake);
+  // Ticks redraw the screen they were made on; other changes redraw whatever is open
+  store.onChange(why => { if (why !== 'tick') show(); });
+  await show();
+}
+
+start();
