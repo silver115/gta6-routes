@@ -11,5 +11,5 @@ export default defineConfig({
     channel: process.env.CI ? undefined : 'msedge',
   },
   webServer: process.env.BASE_URL ? undefined
-    : { command: 'python -m http.server 8000 -d site', port: 8000, stderr: 'ignore', reuseExistingServer: !process.env.CI },
+    : { command: 'node tests/serve.js', port: 8000, reuseExistingServer: !process.env.CI },
 });

@@ -1,4 +1,5 @@
 """Turn source pins into items to collect. Run: python -m tools.catalog"""
+import hashlib
 import json
 import re
 import unicodedata
@@ -182,7 +183,8 @@ def build_catalog(locations):
         categories.append({"id": cat, "name": name, "group": "100" if target else "extra", "mode": mode,
                            "unit": unit, "pool": opts.get("pool", cat), "target": target, "total": total,
                            "known": known, "note": " ".join(notes)})
-    return {"version": "2026-12-14", "categories": categories, "items": items,
+    version = hashlib.sha256(json.dumps([items, categories]).encode()).hexdigest()[:12]
+    return {"version": version, "categories": categories, "items": items,
             "checklist": [{"id": i, "name": n} for i, n in CHECKLIST]}
 
 

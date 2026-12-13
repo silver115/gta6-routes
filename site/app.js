@@ -1,4 +1,5 @@
 import { count, decodeBackup, encodeBackup, hasTick, isFound, nextStop } from './core.js';
+import { saveAll } from './offline.js';
 import { createStore } from './store.js';
 
 const PHOTOS = 'https://fbritoferreira.github.io/gta6/';
@@ -117,6 +118,43 @@ function home() {
         h('a', { href: 'https://creativecommons.org/licenses/by/4.0/' }, 'Licence')),
       h('p', {}, 'Unofficial fan project. Grand Theft Auto belongs to Rockstar Games and Take-Two Interactive.')));
   document.dispatchEvent(new Event('home'));
+}
+
+/* ---------- Offline ---------- */
+
+let saving = null; // text shown while a download runs
+
+function offlinePanel() {
+  const box = document.getElementById('offline');
+  if (!box) return;
+  const has = saved('gta6r:offline', null);
+  const text = saving ?? (has ? 'Saved. The map and routes work without a signal. Photos still need one.'
+    : 'Downloads the map and every route, about 25 MB.');
+  box.className = 'panel';
+  box.replaceChildren(h('h2', {}, 'Offline'), h('p', { 'data-testid': 'offline', 'aria-live': 'polite' }, text),
+    !has && h('button', { disabled: saving?.startsWith('Saving') ?? false, onclick: saveOffline }, 'Save for offline') || '');
+}
+
+async function saveOffline() {
+  saving = 'Saving…';
+  offlinePanel();
+  try {
+    await saveAll(catalog, (done, total) => {
+      const text = `Saving… ${Math.floor(100 * done / total)}%`;
+      if (text !== saving) {
+        saving = text;
+        const line = document.querySelector('[data-testid=offline]');
+        if (line) line.textContent = text;
+      }
+    });
+    remember('gta6r:offline', catalog.version);
+    saving = null;
+    navigator.storage?.persist?.(); // asks the browser not to clear the map and progress
+  } catch (e) {
+    console.warn(e);
+    saving = 'Not finished. Try again.';
+  }
+  offlinePanel();
 }
 
 /* ---------- Route ---------- */
@@ -361,7 +399,11 @@ async function start() {
   document.addEventListener('visibilitychange', keepAwake);
   // Ticks redraw the screen they were made on; other changes redraw whatever is open
   store.onChange(why => { if (why !== 'tick') show(); });
+  document.addEventListener('home', offlinePanel);
   await show();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
+  const copy = saved('gta6r:offline', null);
+  if (copy && copy !== catalog.version && navigator.onLine) saveOffline();
 }
 
 start();
