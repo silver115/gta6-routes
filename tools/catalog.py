@@ -54,6 +54,9 @@ NOTES = {
     "meditation": "The Ascent meditation appears only after all the others, so the Quick route leaves it out.",
     "racechallenge": "Guides disagree on the target: 10 or 30.",
 }
+# Ticks here may not all count in the game, so the app asks the player to confirm the target there:
+# card sets have missing cards, and the others have more pins than the game has items.
+DOUBT = {"card", "waink", "racechallenge", "gang"}
 CHECKLIST = [
     ("story", "Finish the main story"), ("tasks", "Optional tasks: 100"),
     ("narcotics", "Narcotics fenced: $100,000"), ("jewelry", "Jewelry fenced: $100,000"),
@@ -182,7 +185,7 @@ def build_catalog(locations):
             notes.append("The target can't be reached with the known pins.")
         categories.append({"id": cat, "name": name, "group": "100" if target else "extra", "mode": mode,
                            "unit": unit, "pool": opts.get("pool", cat), "target": target, "total": total,
-                           "known": known, "note": " ".join(notes)})
+                           "known": known, "doubt": cat in DOUBT, "note": " ".join(notes)})
     version = hashlib.sha256(json.dumps([items, categories]).encode()).hexdigest()[:12]
     return {"version": version, "categories": categories, "items": items,
             "checklist": [{"id": i, "name": n} for i, n in CHECKLIST]}

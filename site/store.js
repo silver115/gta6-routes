@@ -5,21 +5,25 @@ const keyOf = owner => `gta6r:progress:${owner}`;
 
 export function createStore(storage, onProblem, now = Date.now) {
   let owner = 'guest', current = empty();
-  const listeners = [];
+  const listeners = [], locked = new Set(); // owners whose unreadable progress has no copy yet
   const changed = why => listeners.forEach(fn => fn(why));
 
   function load(who) {
     let text = null;
     try {
       text = storage.getItem(keyOf(who));
-      return text === null ? empty() : parse(text);
+      const p = text === null ? empty() : parse(text);
+      locked.delete(who);
+      return p;
     } catch {
       if (text !== null) {
         try {
           storage.setItem(`gta6r:unreadable:${now()}`, text);
           storage.removeItem(keyOf(who));
+          locked.delete(who);
           onProblem('Saved progress could not be read. A copy was kept on this device.');
         } catch {
+          locked.add(who);
           onProblem('Saved progress could not be read.');
         }
       }
@@ -31,6 +35,7 @@ export function createStore(storage, onProblem, now = Date.now) {
     // Another tab may have saved since this one loaded
     current = merge(load(owner), current);
     try {
+      if (locked.has(owner)) throw new Error('the only copy of unreadable progress is still here');
       storage.setItem(keyOf(owner), JSON.stringify(current));
     } catch {
       onProblem('Progress is not being saved on this device. Storage is full or blocked.');

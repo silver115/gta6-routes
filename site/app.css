@@ -74,6 +74,7 @@ footer p + p { margin-top: 8px; }
 .warn { margin-top: 6px; color: var(--gold); font-size: .95rem; }
 .buttons { position: sticky; bottom: 0; display: flex; gap: 8px; margin-top: 12px; }
 .buttons button { min-height: 60px; flex: 1; }
+.wide { width: 100%; margin-top: 12px; border-color: var(--gold); }
 .buttons .main { flex: 2; font-size: 1.1rem; }
 
 .list .top { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--line); }

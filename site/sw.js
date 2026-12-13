@@ -7,25 +7,29 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || e.request.cache === 'reload') return;
   if (url.pathname.includes('/tiles/')) e.respondWith(tile(e.request));
   // The page is always saved as "./", so a login address is never kept
   else e.respondWith(fresh(e, e.request.mode === 'navigate' ? './' : url.origin + url.pathname));
 });
+
+// Full storage must not cost the player a page that did load
+const keep = (cache, key, res) => cache.put(key, res).catch(() => {});
 
 async function tile(request) {
   const cache = await caches.open(TILES);
   const hit = await cache.match(request);
   if (hit) return hit;
   const res = await fetch(request);
-  if (res.ok) await cache.put(request, res.clone());
+  if (res.ok) keep(cache, request, res.clone());
   return res;
 }
 
 async function fresh(e, key) {
   const cache = await caches.open(SITE);
-  const network = fetch(e.request).then(async res => {
-    if (res.ok) await cache.put(key, res.clone());
+  // GitHub Pages lets browsers keep files for 10 minutes, which could mix old and new scripts after an update
+  const network = fetch(e.request.url, { cache: 'no-cache' }).then(async res => {
+    if (res.ok) await keep(cache, key, res.clone());
     return res;
   });
   e.waitUntil(network.catch(() => {}));

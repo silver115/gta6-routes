@@ -2,6 +2,7 @@
 import json
 import random
 import sys
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -127,7 +128,8 @@ class Category:
     def route(self, groups):
         loop = solve(self.m, groups)
         # Start after the longest leg, so a player who begins at stop 1 never has to drive it
-        worst = max(range(len(loop)), key=lambda i: self.m[loop[i - 1]][loop[i]])
+        worst = max(range(len(loop)), key=lambda i: (self.points[loop[i - 1]]["item"]["name"] == LAST,
+                                                     self.m[loop[i - 1]][loop[i]]))
         loop = loop[worst:] + loop[:worst]
         legs = [self.roads.leg(self.points[a]["at"], self.points[b]["at"], self.info["mode"])
                 for a, b in zip(loop, loop[1:] + loop[:1])]
@@ -148,6 +150,11 @@ def work(infos, catalog, features):
             return cats[r].points[p]["item"]
         by_set = infos[0]["unit"] == "set"
         loops = [[p for p in loop if item(r, p)["name"] != LAST] for r, (loop, _) in enumerate(full)]
+        if infos[0]["id"] == "card":
+            # A set with few known cards is probably missing some, so finishing it is less certain
+            size = Counter(i["set"] for i in catalog["items"] if i["cat"] == "card")
+            best = {s for s, _ in size.most_common(infos[0]["target"])}
+            loops = [[p for p in loops[0] if item(0, p)["set"] in best]]
         kept = trim(loops, [c.m for c in cats],
                     lambda r, p: item(r, p)["set"] if by_set else (r, p),
                     lambda r, p: len(item(r, p)["ticks"]), infos[0]["target"], by_set)

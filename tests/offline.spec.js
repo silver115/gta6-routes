@@ -28,6 +28,44 @@ test.describe('without a service worker', () => {
   });
 });
 
+test.describe('flaky network', () => {
+  test.use({ serviceWorkers: 'block' });
+  test('one hiccup does not stop the download', async ({ page }) => {
+    let tries = 0;
+    await page.route('**/tiles/4/4,30,30.webp', r => ++tries === 1 ? r.abort() : r.continue());
+    await page.goto('./');
+    await save(page).click();
+    await expect(page.getByTestId('offline')).toHaveText(/^Saved/, { timeout: 25_000 });
+  });
+});
+
+test('a failed refresh is not reported as saved', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.goto('./');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await save(page).click();
+  await expect(page.getByTestId('offline')).toHaveText(/^Saved/, { timeout: 60_000 });
+  await page.evaluate(() => localStorage.setItem('gta6r:offline', '"older"'));
+  await context.route('**/data/routes/*.json', r => r.abort());
+  await page.reload();
+  await expect(page.getByTestId('offline')).toContainText('Not finished. Try again.', { timeout: 40_000 });
+  expect(await page.evaluate(() => localStorage.getItem('gta6r:offline'))).toBe('"older"');
+  await context.unroute('**/data/routes/*.json');
+  await save(page).click();
+  await expect(page.getByTestId('offline')).toHaveText(/^Saved/, { timeout: 40_000 });
+});
+
+test('full storage does not stop the app', async ({ page, context }) => {
+  await page.goto('./');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(page.url()).origin, quotaSize: 10 });
+  await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
+  await page.reload();
+  await page.getByRole('link', { name: /Basketball hoops/ }).click();
+  await expect(page.getByTestId('stop')).toContainText('Stop 1 of 90');
+});
+
 test('login return is not cached', async ({ page }) => {
   await page.goto('./');
   await page.evaluate(() => navigator.serviceWorker.ready);

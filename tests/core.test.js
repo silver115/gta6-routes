@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { count, decodeBackup, empty, encodeBackup, isFound, merge, nextStop, parse, setTick } from '../site/core.js';
+import { count, decodeBackup, isDone, empty, encodeBackup, isFound, merge, nextStop, parse, setTick } from '../site/core.js';
 
 const item = (id, over = {}) => ({ id, cat: 'hoop', ticks: ['Found'], set: null, ...over });
 const items = new Map(['a', 'b', 'c'].map(id => [id, item(id)]));
@@ -70,6 +70,14 @@ test('items no longer in the catalog are kept but not counted', () => {
   const p = merge(found('gone'), found('a'));
   assert.equal(count(p, category('hoop'), catalog), 1);
   assert.ok(p.ticks['gone#0']);
+});
+
+test('a doubtful category is done only when the player confirms it', () => {
+  const sure = { ...category('hoop'), target: 1 }, doubtful = { ...sure, doubt: true };
+  assert.equal(isDone(found('a'), sure, catalog), true);
+  assert.equal(isDone(empty(), sure, catalog), false);
+  assert.equal(isDone(found('a'), doubtful, catalog), false);
+  assert.equal(isDone(found('done-hoop'), doubtful, catalog), true);
 });
 
 test('backup survives a round trip', () => {

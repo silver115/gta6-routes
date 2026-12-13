@@ -70,17 +70,17 @@ test('two-character stop needs both', async ({ page }) => {
 
 test('start here', async ({ page }) => {
   await open(page, /Basketball hoops/);
-  await page.getByRole('link', { name: 'List' }).click();
+  await page.getByRole('link', { name: 'List', exact: true }).click();
   await page.getByRole('button', { name: /^Start here/ }).nth(4).click();
   await expect(stop(page)).toContainText('Stop 5 of');
-  await page.getByRole('link', { name: 'List' }).click();
+  await page.getByRole('link', { name: 'List', exact: true }).click();
   await page.getByRole('listitem').nth(6).dispatchEvent('contextmenu');
   await expect(stop(page)).toContainText('Stop 7 of');
 });
 
 test('list ticks count', async ({ page }) => {
   await open(page, /Basketball hoops/);
-  await page.getByRole('link', { name: 'List' }).click();
+  await page.getByRole('link', { name: 'List', exact: true }).click();
   await page.getByRole('checkbox').first().check();
   await expect(counter(page)).toHaveText('1 / 90');
 });
@@ -145,6 +145,68 @@ test('backup and restore', async ({ page }) => {
   await page.getByLabel('Paste a backup code').fill(code);
   await page.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByRole('link', { name: /Basketball hoops/ })).toContainText('1 / 90');
+});
+
+test('a doubtful target asks the player to check the game', async ({ page }) => {
+  await seed(page, progress(routes('racechallenge').quick.stops.map(s => s.item)));
+  await page.goto('./');
+  await expect(page.getByText('0 of 35 requirements done')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Race challenge golds/ })).toContainText('Check in the game');
+  await page.getByRole('link', { name: /Race challenge golds/ }).click();
+  await expect(stop(page)).toContainText('Check the game');
+  await expect(stop(page)).not.toContainText('Target reached');
+  await page.getByRole('button', { name: 'The game shows it as done' }).click();
+  await expect(stop(page)).toContainText('Target reached');
+  await page.goto('./#/');
+  await expect(page.getByText('1 of 35 requirements done')).toBeVisible();
+});
+
+test('checklist ticks reach the header and the backup code', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('checkbox', { name: 'Finish the main story' }).check();
+  await expect(page.getByText('1 of 35 requirements done')).toBeVisible();
+  await page.getByText('Backup', { exact: true }).click();
+  const code = page.getByLabel('Your backup code');
+  await expect(code).toHaveValue(/^GTA6R1\./);
+  expect(Buffer.from((await code.inputValue()).slice(7), 'base64url').toString()).toContain('check-story#0');
+});
+
+test('changes from another tab leave the screen where it is', async ({ page, context }) => {
+  const other = await context.newPage();
+  await page.goto('./#/list/hoop');
+  await expect(page.getByRole('listitem')).toHaveCount(100);
+  await page.evaluate(() => window.scrollTo(0, 2000));
+  await open(other, /Bank jobs/);
+  await other.goto('./#/list/hoop');
+  await other.getByRole('checkbox').first().check();
+  await expect(page.getByRole('checkbox').first()).toBeChecked();
+  expect(await page.evaluate(() => scrollY)).toBe(2000);
+
+  await page.goto('./#/');
+  await page.getByText('Backup', { exact: true }).click();
+  await page.getByLabel('Paste a backup code').fill('half typed');
+  await other.getByRole('checkbox').nth(1).check();
+  await expect(page.getByRole('link', { name: /Basketball hoops/ })).toContainText('2 / 90');
+  await expect(page.getByLabel('Paste a backup code')).toHaveValue('half typed');
+  await expect(page.getByLabel('Paste a backup code')).toBeVisible();
+  await expect(page.getByLabel('Paste a backup code')).toBeFocused();
+});
+
+test('starting at a found dot goes to the next unfound stop', async ({ page }) => {
+  await page.goto('./');
+  await page.evaluate(() => {
+    const make = L.circleMarker;
+    window.dots = [];
+    L.circleMarker = (...args) => { const dot = make(...args); window.dots.push(dot); return dot; };
+  });
+  await page.getByRole('link', { name: /Bank jobs/ }).click();
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await expect(stop(page)).toContainText('Stop 3 of 22');
+  await page.evaluate(() => window.dots.at(-22).fire('click')); // the first stop, as last drawn
+  await expect(stop(page)).toContainText('Stop 3 of 22');
+  await page.evaluate(() => window.dots.at(-18).fire('click'));
+  await expect(stop(page)).toContainText('Stop 5 of 22');
 });
 
 test('every category opens', async ({ page }) => {

@@ -118,6 +118,7 @@ Three screens, in a dark theme with large buttons at the bottom of the screen:
 - Items already found are passed over. The Quick route ends when the target is reached, counting every item found in that category.
 - **Quick / Full** is a switch on the route screen. Progress is shared between them.
 - If a stop needs both characters, it has one tick for each.
+- Card sets, WAiNK scans, race challenges and gang operations have pins that may not count in the game. Reaching the number there shows "Check the game", and the requirement is done only when the player confirms it.
 - The Chapter 1 meditation at Jason's house is labelled as lost after Chapter 1.
 - The screen stays awake while a route is open **(my call)**.
 - **Save for offline** downloads the map, about 25 MB (tile zooms 0 to 4) **(my call)**. Photos load from Open GTA 6 Map and need a connection.

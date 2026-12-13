@@ -33,6 +33,12 @@ export function count(p, category, catalog) {
   return items.reduce((sum, i) => sum + i.ticks.filter((_, n) => hasTick(p, i.id, n)).length, 0);
 }
 
+// A tick that says the player checked a doubtful target in the game
+export const doneId = category => `done-${category.pool}`;
+
+export const isDone = (p, category, catalog) => category.doubt
+  ? hasTick(p, doneId(category), 0) : count(p, category, catalog) >= category.target;
+
 export function nextStop(stops, from, p, skipped, items) {
   const order = stops.map((_, k) => (from + k) % stops.length)
     .filter(i => !isFound(p, items.get(stops[i].item)));

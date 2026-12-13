@@ -39,13 +39,16 @@ function fakeClient(db, user) {
       return null;
     };
     return {
-      select: () => ({ maybeSingle: async () => {
+      select: () => ({ eq: (c, id) => ({ maybeSingle: async () => {
+        assert.equal(c, 'user_id');
         db.reads++;
-        return run(false) ?? { data: structuredClone(db.rows.get(client.user.id)) ?? null, error: null };
-      } }),
+        const mine = id === client.user.id ? db.rows.get(id) : null;
+        return run(false) ?? { data: structuredClone(mine) ?? null, error: null };
+      } }) }),
       insert: async row => {
         const bad = run(true);
         if (bad) return bad;
+        if (row.user_id !== client.user.id) return { error: { code: '42501', message: 'row-level security' } };
         if (db.rows.has(client.user.id)) return { error: { code: '23505', message: 'duplicate' } };
         db.rows.set(client.user.id, { data: row.data, rev: 1 });
         return { error: null };
@@ -64,12 +67,12 @@ function fakeClient(db, user) {
 }
 
 function device(db, user, storage = memory(), address = 'https://x.test/app/') {
-  const problems = [], statuses = [], url = { href: address };
+  const problems = [], statuses = [], url = { href: address, online: true };
   const store = createStore(storage, p => problems.push(p));
   store.use('guest');
   const client = fakeClient(db, user);
   const sync = createSync({ client, store, storage, onStatus: s => statuses.push(s),
-    page: { href: () => url.href, replace: u => { url.href = u; } }, delay: 0 });
+    page: { href: () => url.href, replace: u => { url.href = u; }, online: () => url.online }, delay: 0 });
   return { store, client, sync, problems, statuses, storage, url, status: () => statuses.at(-1) };
 }
 const ann = { id: 'ann' }, bob = { id: 'bob' };
@@ -231,6 +234,42 @@ test('login error in the hash is noticed too', async () => {
   await d.sync.start();
   assert.equal(d.status(), 'login-failed');
   assert.equal(d.url.href, 'https://x.test/app/');
+});
+
+test('a login that returns to a browser that did not start it says so', async () => {
+  const d = device(cloud(), null, memory(), 'https://x.test/app/?code=abc');
+  await d.sync.start();
+  assert.equal(d.status(), 'login-failed');
+  assert.equal(d.url.href, 'https://x.test/app/');
+});
+
+test('no signal is not reported as an expired login, and sync resumes', async () => {
+  const db = cloud(), first = device(db, ann);
+  await first.sync.start();
+  first.storage.setItem('gta6r:session', '{}');
+  const d = device(db, null, first.storage);
+  d.url.online = false;
+  const starting = d.sync.start();
+  assert.equal(d.status(), 'waiting');
+  await starting;
+  assert.equal(d.status(), 'waiting');
+  d.store.tick('a', 0, true);
+  d.url.online = true;
+  d.client.user = ann;
+  await d.sync.push();
+  assert.equal(db.rows.get('ann').data.ticks['a#0'][0], 1);
+  assert.equal(d.status(), 'synced');
+});
+
+test('another account signed in from another tab never gets these ticks', async () => {
+  const db = cloud(), d = device(db, ann);
+  await d.sync.start();
+  db.rows.set('bob', row('bobs'));
+  d.store.tick('a', 0, true);
+  d.client.user = bob; // the shared session changed; this tab has not heard yet
+  await d.sync.push();
+  assert.deepEqual(Object.keys(db.rows.get('bob').data.ticks), ['bobs#0']);
+  assert.equal(on(d.store, 'bobs'), false);
 });
 
 test('sign in returns to the app’s own address', async () => {

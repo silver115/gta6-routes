@@ -1,4 +1,4 @@
-import { count, decodeBackup, encodeBackup, hasTick, isFound, nextStop } from './core.js';
+import { count, decodeBackup, doneId, encodeBackup, hasTick, isDone, isFound, nextStop } from './core.js';
 import { SUPABASE_KEY, SUPABASE_URL } from './config.js';
 import { saveAll } from './offline.js';
 import { createStore } from './store.js';
@@ -63,15 +63,22 @@ function bar(have, goal) {
 
 function categoryRow(c) {
   const which = c.target ? 'quick' : 'full', goal = goalOf(c, which), have = count(store.get(), c, catalog);
-  return h('a', { className: `card${have >= goal ? ' complete' : ''}`, href: `#/route/${c.id}` },
+  const done = c.target ? isDone(store.get(), c, catalog) : have >= goal;
+  return h('a', { className: `card${done ? ' complete' : ''}`, href: `#/route/${c.id}` },
     h('b', {}, c.name),
     h('span', { className: 'num' }, `${have} / ${goal}${c.unit === 'set' ? ' sets' : ''}`),
+    c.doubt && !done && have >= goal && h('small', {}, 'Check in the game'),
     c.pool !== c.id && h('small', {}, 'All four stunt types count together'),
     bar(have, goal));
 }
 
+let backup; // kept between redraws, so a half-typed code survives
+
 function backupPanel() {
-  const code = h('textarea', { readOnly: true, rows: 3, value: encodeBackup(store.get()), onfocus: e => e.target.select() });
+  const code = h('textarea', { readOnly: true, rows: 3, onfocus: e => e.target.select() });
+  const refresh = () => { code.value = encodeBackup(store.get()); };
+  store.onChange(refresh);
+  refresh();
   const paste = h('textarea', { rows: 3 });
   return h('details', { className: 'panel' }, h('summary', {}, 'Backup'),
     h('p', {}, 'Clearing your browser data erases your progress. Keep this code somewhere safe.'),
@@ -84,23 +91,28 @@ function backupPanel() {
     h('label', {}, 'Paste a backup code', paste),
     h('button', {
       onclick: () => {
-        try { store.absorb(decodeBackup(paste.value)); home(); } catch (e) { problem(e.message); }
+        try { store.absorb(decodeBackup(paste.value)); paste.value = ''; } catch (e) { problem(e.message); }
       },
     }, 'Restore'),
     h('small', {}, 'Restoring adds to your progress and never removes newer changes.'));
 }
 
+function homeHeader() {
+  const main = catalog.categories.filter(c => c.target);
+  const goals = [...new Map(main.map(c => [c.pool, c])).values()];
+  const done = goals.filter(c => isDone(store.get(), c, catalog)).length
+    + catalog.checklist.filter(c => hasTick(store.get(), `check-${c.id}`, 0)).length;
+  const total = goals.length + catalog.checklist.length;
+  return h('header', {}, h('h1', {}, 'GTA 6 Routes'), h('p', {}, `${done} of ${total} requirements done`), bar(done, total));
+}
+
 function home() {
   const main = catalog.categories.filter(c => c.target);
   const extra = catalog.categories.filter(c => !c.target);
-  const goals = [...new Map(main.map(c => [c.pool, c])).values()];
-  const done = goals.filter(c => count(store.get(), c, catalog) >= c.target).length
-    + catalog.checklist.filter(c => hasTick(store.get(), `check-${c.id}`, 0)).length;
-  const total = goals.length + catalog.checklist.length;
+  backup ??= backupPanel();
   app.className = 'home';
   app.replaceChildren(
-    h('header', {}, h('h1', {}, 'GTA 6 Routes'),
-      h('p', {}, `${done} of ${total} requirements done`), bar(done, total)),
+    homeHeader(),
     h('div', { id: 'account' }),
     h('h2', {}, 'Needed for 100%'), h('nav', { className: 'grid', 'aria-label': 'Needed for 100%' }, main.map(categoryRow)),
     h('h2', {}, 'Checklist'),
@@ -108,18 +120,28 @@ function home() {
     h('ul', { className: 'checks' }, catalog.checklist.map(c => h('li', {}, h('label', {},
       h('input', {
         type: 'checkbox', checked: hasTick(store.get(), `check-${c.id}`, 0),
-        onchange: e => store.tick(`check-${c.id}`, 0, e.target.checked),
+        onchange: e => {
+          store.tick(`check-${c.id}`, 0, e.target.checked);
+          app.querySelector('header').replaceWith(homeHeader());
+        },
       }), c.name)))),
     h('h2', {}, 'Extras'), h('p', { className: 'dim' }, 'Not needed for 100%.'),
     h('nav', { className: 'grid', 'aria-label': 'Extras' }, extra.map(categoryRow)),
     h('div', { id: 'offline' }),
-    backupPanel(),
+    backup,
     h('footer', {},
       h('p', {}, 'Map data from Open GTA 6 Map (fbritoferreira), CC BY 4.0, changed. ',
         h('a', { href: 'https://github.com/fbritoferreira/gta6' }, 'Source'), ' · ',
         h('a', { href: 'https://creativecommons.org/licenses/by/4.0/' }, 'Licence')),
       h('p', {}, 'Unofficial fan project. Grand Theft Auto belongs to Rockstar Games and Take-Two Interactive.')));
   document.dispatchEvent(new Event('home'));
+}
+
+function refreshHome() {
+  const focused = document.activeElement, y = window.scrollY;
+  home();
+  if (focused !== document.activeElement && backup.contains(focused)) focused.focus({ preventScroll: true });
+  window.scrollTo(0, y);
 }
 
 /* ---------- Account ---------- */
@@ -158,7 +180,7 @@ function setUpSync() {
     { auth: { flowType: 'pkce', detectSessionInUrl: true, storageKey: SESSION_KEY } });
   sync = createSync({
     client, store, storage: localStorage,
-    page: { href: () => location.href, replace: url => history.replaceState(null, '', url) },
+    page: { href: () => location.href, online: () => navigator.onLine, replace: url => history.replaceState(null, '', url) },
     onStatus: s => { status = s; accountPanel(); },
   });
   window.addEventListener('online', sync.push);
@@ -179,7 +201,7 @@ function offlinePanel() {
     : 'Downloads the map and every route, about 25 MB.');
   box.className = 'panel';
   box.replaceChildren(h('h2', {}, 'Offline'), h('p', { 'data-testid': 'offline', 'aria-live': 'polite' }, text),
-    !has && h('button', { disabled: saving?.startsWith('Saving') ?? false, onclick: saveOffline }, 'Save for offline') || '');
+    (!has || saving?.startsWith('Not')) && h('button', { disabled: saving?.startsWith('Saving') ?? false, onclick: saveOffline }, 'Save for offline') || '');
 }
 
 async function saveOffline() {
@@ -250,15 +272,19 @@ function drawRoute(route, s, finished) {
     if (here) { dot.bringToFront(); bounds.push(latLng([alt.x, alt.y])); }
   });
   map.invalidateSize({ animate: false });
+  const view = `${s.key} ${s.at} ${finished}`;
+  if (view === shownView) return; // don't move the map under the player's finger
+  shownView = view;
   if (bounds.length) map.fitBounds(bounds, { padding: [45, 45], maxZoom: 5, animate: false });
   else map.fitBounds(route.stops.map(x => items.get(x.item).alts[x.alt]).map(a => latLng([a.x, a.y])), { padding: [25, 25], animate: false });
 }
 
-let redraw = () => {};
+let redraw = () => {}, shownView;
 
-function startAt(route, s, i) {
+function startAt(route, s, asked) {
+  s.skipped.delete(route.stops[asked].item);
+  const i = nextStop(route.stops, asked, store.get(), s.skipped, items) ?? asked;
   Object.assign(s, { at: i, from: null });
-  s.skipped.delete(route.stops[i].item);
   remember('gta6r:at', { ...saved('gta6r:at', {}), [s.key]: route.stops[i].item });
   redraw();
 }
@@ -284,10 +310,8 @@ async function routeScreen(id, asked) {
   const c = category(id), routes = await routesOf(id);
   const which = routes[asked] ? asked : routes.quick ? 'quick' : 'full';
   const route = routes[which], s = session(c, which, route), goal = goalOf(c, which);
-  // Progress may have changed elsewhere, so never sit on a found stop
-  const first = nextStop(route.stops, s.at, store.get(), s.skipped, items);
-  if (first !== null && first !== s.at) Object.assign(s, { at: first, from: null });
 
+  shownView = null;
   if (!map) setUpMap();
   const panel = h('section', { className: 'next' });
   const top = h('div', { className: 'top' });
@@ -297,6 +321,8 @@ async function routeScreen(id, asked) {
   redraw = () => {
     const have = count(store.get(), c, catalog);
     const left = nextStop(route.stops, s.at, store.get(), s.skipped, items);
+    // Progress may have changed elsewhere, so never sit on a found stop
+    if (left !== null && isFound(store.get(), items.get(route.stops[s.at].item))) Object.assign(s, { at: left, from: null });
     const reached = which === 'quick' && have >= goal, finished = reached || left === null;
     top.replaceChildren(topBar(c, which, goal, h('a', { href: `#/list/${id}/${which}`, className: 'chip' }, 'List')));
     if (routes.quick) {
@@ -323,15 +349,19 @@ async function routeScreen(id, asked) {
   }, 'Undo');
 
   function doneView() {
-    const all = nextStop(route.stops, 0, store.get(), new Set(), items) === null;
+    const enough = c.target && count(store.get(), c, catalog) >= c.target, unsure = c.doubt && !isDone(store.get(), c, catalog);
+    const [title, text] = unsure
+      ? ['Check the game', 'Some pins here may not count, so this map can’t tell if you have enough. Look under Map > Progress > Stats.']
+      : enough && which === 'quick' ? ['Target reached', 'You have enough for 100%.']
+        : ['Done', 'You have found every stop on this route.'];
     return [
-      h('div', { 'data-testid': 'stop', 'aria-live': 'polite' },
-        h('h2', {}, which === 'quick' && count(store.get(), c, catalog) >= goal ? 'Target reached' : 'Done'),
-        h('p', {}, all ? 'You have found every stop on this route.' : 'You have enough for 100%.')),
+      h('div', { 'data-testid': 'stop', 'aria-live': 'polite' }, h('h2', {}, title), h('p', {}, text),
+        !enough && c.target && !unsure && h('p', { className: 'warn' }, 'That is fewer than 100% needs. The rest are not on this map yet.')),
+      unsure && h('button', { className: 'wide', onclick: () => { store.tick(doneId(c), 0, true); redraw(); } }, 'The game shows it as done'),
       h('div', { className: 'buttons' }, undoButton(),
         which === 'quick' ? h('button', { className: 'main', onclick: () => go(`#/route/${id}/full`) }, 'Show the full route')
           : h('button', { className: 'main', onclick: () => go('#/') }, 'All categories')),
-    ];
+    ].filter(Boolean);
   }
 
   function stopView() {
@@ -386,7 +416,13 @@ async function listScreen(id, asked) {
     startAt(route, session(c, w, route), route.stops.findIndex(x => x.item === item));
     go(`#/route/${id}/${w}`);
   };
-  redraw = () => {};
+  redraw = () => {
+    drawTop();
+    app.querySelectorAll('[data-tick]').forEach(box => {
+      const [itemId, n] = box.dataset.tick.split('#');
+      box.checked = hasTick(store.get(), itemId, n);
+    });
+  };
   app.className = 'list';
   // Same order as the route being followed, then anything it leaves out
   const order = [...routes[which].stops, ...full.stops.filter(x => which === 'quick' && !onQuick.has(x.item))];
@@ -396,7 +432,7 @@ async function listScreen(id, asked) {
     return h('li', { oncontextmenu: e => { e.preventDefault(); start(itemId); } },
       h('div', { className: 'ticks' }, item.ticks.map((name, n) => h('label', {},
         h('input', {
-          type: 'checkbox', checked: hasTick(store.get(), itemId, n), 'aria-label': `${item.name}: ${name}`,
+          type: 'checkbox', checked: hasTick(store.get(), itemId, n), 'data-tick': `${itemId}#${n}`, 'aria-label': `${item.name}: ${name}`,
           onchange: e => { store.tick(itemId, n, e.target.checked); drawTop(); },
         }), item.ticks.length > 1 ? name : ''))),
       h('div', { className: 'what' }, h('b', {}, item.name), h('small', {}, [item.set, item.alts[alt].area].filter(Boolean).join(' · '))),
@@ -419,7 +455,7 @@ export async function show() {
   const mine = ++turn, [, screen, id, which] = location.hash.split('/');
   if (screen !== 'route') wakeLock?.release();
   try {
-    if (!category(id)) { redraw = () => {}; home(); window.scrollTo(0, 0); return; }
+    if (!category(id)) { redraw = refreshHome; home(); window.scrollTo(0, 0); return; }
     await routesOf(id);
     if (mine !== turn) return; // the player already moved on
     await (screen === 'list' ? listScreen : routeScreen)(id, which);
@@ -446,8 +482,10 @@ async function start() {
   document.addEventListener('visibilitychange', keepAwake);
   // Ticks redraw the screen they were made on; other changes redraw whatever is open
   store.onChange(why => {
-    if (why === 'use') sessions.clear(); // another player's place and undo steps
-    if (why !== 'tick') show();
+    if (why === 'use' || why === 'clear') {
+      sessions.clear(); // another player's place and undo steps
+      show();
+    } else if (why !== 'tick') redraw(); // in place, since the player may be mid-scroll or typing
   });
   document.addEventListener('home', offlinePanel);
   await show();

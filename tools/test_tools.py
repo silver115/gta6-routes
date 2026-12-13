@@ -61,6 +61,9 @@ class Catalog(unittest.TestCase):
                 with self.subTest(c["id"]):
                     self.assertTrue(c["note"])
 
+    def test_categories_whose_ticks_may_not_count_are_marked(self):
+        self.assertEqual({c["id"] for c in CAT["categories"] if c["doubt"]}, {"card", "waink", "racechallenge", "gang"})
+
 
 def line(kind, *points):
     return {"properties": {"kind": kind}, "geometry": {"type": "LineString", "coordinates": list(points)}}
@@ -185,6 +188,19 @@ class BuiltRoutes(unittest.TestCase):
                     else:
                         self.assertGreaterEqual(sum(len(by_id[i]["ticks"]) for i in ids), min(c["target"], c["known"]))
         self.assertEqual(stunts, 300)
+
+    def test_quick_cards_use_the_best_covered_sets(self):
+        size = {}
+        for i in items("card"):
+            size[i["set"]] = size.get(i["set"], 0) + 1
+        quick = json.loads((ROOT / "site/data/routes/card.json").read_text(encoding="utf-8"))["quick"]
+        by_id = {i["id"]: i for i in CAT["items"]}
+        used = {by_id[s["item"]]["set"] for s in quick["stops"]}
+        self.assertGreaterEqual(min(size[s] for s in used), max(size[s] for s in size if s not in used))
+
+    def test_ascent_meditation_comes_last(self):
+        full = json.loads((ROOT / "site/data/routes/meditation.json").read_text(encoding="utf-8"))["full"]
+        self.assertEqual(next(i["name"] for i in CAT["items"] if i["id"] == full["stops"][-1]["item"]), "Ascent Meditation")
 
 
 if __name__ == "__main__":

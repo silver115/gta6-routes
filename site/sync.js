@@ -45,7 +45,7 @@ export function createSync({ client, store, storage, onStatus, page, delay = 300
   async function exchange() {
     const id = user;
     for (let i = 0; i < TRIES; i++) {
-      const read = await client.from('progress').select('data, rev').maybeSingle();
+      const read = await client.from('progress').select('data, rev').eq('user_id', id).maybeSingle();
       if (read.error) throw read.error;
       if (!signedIn || store.owner() !== id) return;
       const row = read.data, remote = row ? parse(JSON.stringify(row.data)) : empty();
@@ -55,7 +55,7 @@ export function createSync({ client, store, storage, onStatus, page, delay = 300
       // Another device may have saved since the read; then nothing is written and the loop reads again
       const wrote = row
         ? await client.from('progress').update({ data: all, rev: row.rev + 1 }).eq('user_id', id).eq('rev', row.rev).select('rev')
-        : await client.from('progress').insert({ data: all });
+        : await client.from('progress').insert({ user_id: id, data: all });
       if (wrote.error && wrote.error.code !== '23505') throw wrote.error;
       if (!wrote.error && (!row || wrote.data.length)) return;
     }
@@ -78,7 +78,15 @@ export function createSync({ client, store, storage, onStatus, page, delay = 300
     running = null;
   }
 
+  // Back online or back in view: the stored login may work again
+  async function resume() {
+    if (signedIn || !storage.getItem(SESSION_KEY) || !page.online()) return;
+    const { data } = await client.auth.getSession();
+    if (data.session && !signedIn) await enter(data.session.user.id);
+  }
+
   async function push() {
+    await resume();
     if (!signedIn) return;
     again = true;
     running ??= loop();
@@ -95,12 +103,14 @@ export function createSync({ client, store, storage, onStatus, page, delay = 300
     push,
 
     async start() {
+      const returned = arrived.searchParams.has('code');
       const failed = arrived.searchParams.has('error') || new URLSearchParams(arrived.hash.slice(1)).has('error');
       if (failed) page.replace(home());
       const remembered = storage.getItem(USER_KEY);
       if (remembered) {
         user = remembered;
         store.use(remembered);
+        if (storage.getItem(SESSION_KEY)) onStatus(page.online() ? 'syncing' : 'waiting');
       }
       client.auth.onAuthStateChange((event, session) => {
         // Supabase can lock up if its own calls are made inside this callback
@@ -113,8 +123,10 @@ export function createSync({ client, store, storage, onStatus, page, delay = 300
         });
       });
       const { data } = await client.auth.getSession();
-      if (data.session) await enter(data.session.user.id);
-      else onStatus(failed ? 'login-failed' : remembered ? 'login-needed' : 'signed-out');
+      if (data.session) return enter(data.session.user.id);
+      if (returned) page.replace(home()); // the login started in another browser, so it can't finish here
+      onStatus(failed || returned ? 'login-failed' : !remembered ? 'signed-out'
+        : storage.getItem(SESSION_KEY) ? 'waiting' : 'login-needed');
     },
 
     async signIn() {

@@ -11,18 +11,20 @@ export async function saveAll(catalog, onProgress) {
   const have = new Set((await tiles.keys()).map(r => r.url));
   const missing = (await res.json()).filter(t => !have.has(new URL(t, location.href).href));
   const jobs = [
-    ...FILES.concat(catalog.categories.map(c => `data/routes/${c.id}.json`)).map(f => [site, f, { cache: 'no-cache' }]),
+    // "reload" also tells sw.js to stay out of the way, so an old saved copy can't pass for a fresh one
+    ...FILES.concat(catalog.categories.map(c => `data/routes/${c.id}.json`)).map(f => [site, f, { cache: 'reload' }]),
     ...missing.map(t => [tiles, t, {}]),
   ];
+  const fresh = []; // saved together at the end, because old routes don't fit a new catalog
   const total = jobs.length;
   let done = 0, failed = false;
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (jobs.length) {
       const [cache, file, options] = jobs.shift();
       try {
-        const r = await fetch(file, { ...options, signal: AbortSignal.timeout(30_000) });
-        if (!r.ok) throw new Error(`${file}: ${r.status}`);
-        await cache.put(file, r);
+        const r = await download(file, options);
+        if (cache === site) fresh.push([file, r]);
+        else await cache.put(file, r);
       } catch (e) {
         failed = true;
         jobs.length = 0; // stop the other downloads too; finished files are kept
@@ -31,4 +33,18 @@ export async function saveAll(catalog, onProgress) {
       if (!failed) onProgress(++done, total); // a late download must not hide the failure
     }
   }));
+  await Promise.all(fresh.map(([file, r]) => site.put(file, r)));
+}
+
+async function download(file, options) {
+  for (let wait = 500; ; wait *= 3) {
+    try {
+      const r = await fetch(file, { ...options, signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) throw new Error(`${file}: ${r.status}`);
+      return new Response(await r.blob(), { headers: r.headers });
+    } catch (e) {
+      if (wait > 5000) throw e;
+      await new Promise(resolve => setTimeout(resolve, wait));
+    }
+  }
 }
